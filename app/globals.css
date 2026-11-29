@@ -3302,7 +3302,9 @@ section.felt-panel {
       chat-own-out var(--own-fade) ease-in var(--own-fade-delay) forwards;
   }
 }
-body:has(.sq-dealing) .chat-stack {
+/* The deal hides the chat for the ~4 s it runs -- for a player only: a
+   spectator's shell (data-watching) keeps it in sight. */
+body:has(.sq-dealing:not([data-watching])) .chat-stack {
   visibility: hidden;
 }
 /* The middle out of sight: no cards over nothing. */

@@ -44,8 +44,9 @@ import {
 //     spectating mode: Seat 1 at the bottom, every hand face-down with its
 //     count, every action off, hands and the crib only through
 //     get_spectator_reveals. Sounds from Seat 1's side (cut cards, discards,
-//     plays, the end of a game), but no deal sound: only the deal animation
-//     plays it, and a spectator has none.
+//     plays, the end of a game), and the deal sound with the deal animation
+//     (square table): the deal, the discard tosses and the starter's slide
+//     show as for a player, every card face-down (no faces passed).
 //
 // THE FLOW. watch_table(code): let in -> the table, with or without a live
 // game (no game: the table's own waiting room, read-only). The OLD

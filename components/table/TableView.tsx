@@ -828,9 +828,10 @@ export function TableView({ spectate }: { spectate?: SpectateProps } = {}) {
   // A SPECTATOR hears the table too (spectator chat), from Seat 1 -- the seat
   // their screen is drawn from: cut cards, discards and plays come from the
   // table's state on every screen but the tapper's anyway; a win or a loss
-  // is Seat 1's (soundSeatId). No deal sound for a spectator: only the deal
-  // animation plays it, and a spectator has none (the discard tick still
-  // plays, as on a screen with the tosses off).
+  // is Seat 1's (soundSeatId). The deal sound comes, as for a player, only
+  // from the deal animation's start -- a spectator has it now (claimed once
+  // per hand; none with the animations off or reduced motion) -- and the
+  // discard tick lands with the toss.
   const tableSound = useTableSounds({
     open: !!table,
     isMuggins,
@@ -3528,10 +3529,12 @@ export function TableView({ spectate }: { spectate?: SpectateProps } = {}) {
         opponents.length === capacity - 1 &&
         gamePlayers?.length === capacity &&
         gamePlayers.every((id) => members.some((m) => m.user_id === id)));
-  // No deal animation and no discard tosses for a spectator: they hold no
-  // hand to deal into (an action-adjacent flag -- off).
+  // A SPECTATOR sees the deal and the discard tosses too, from Seat 1 (the
+  // viewer here): Seat 1's not-yet-discarded is the guard, as a player's own.
+  // Display only, and public only -- the deal flies card backs with no faces
+  // and no stack seat (squareOverlaysFor), every toss is face-down; nothing
+  // here can be tapped (canDiscard keeps its own !spectating).
   const dealInFlight =
-    !spectating &&
     squareDealTable &&
     dealAnimationOn &&
     !reducedMotion &&
@@ -3552,8 +3555,10 @@ export function TableView({ spectate }: { spectate?: SpectateProps } = {}) {
   // player newly in discarded_by after that is thrown to the crib once --
   // unless a deal is still being shown (the crib just appears when it ends)
   // or the animations are off. Mine is thrown when I tap Send to Crib
-  // (startMyToss), so here only the other players' are.
-  const cardAnimationsOn = !spectating && squareDealTable && dealAnimationOn && !reducedMotion;
+  // (startMyToss), so here only the other players' are. A spectator taps
+  // nothing, so Seat 1's (the bottom) is thrown here too: face-down, no faces.
+  // The starter's slide (below) rides on this as well, for a spectator too.
+  const cardAnimationsOn = squareDealTable && dealAnimationOn && !reducedMotion;
   const squarePositionOf = (userId: string) =>
     gamePlayers ? seatPositionOf(gamePlayers, viewerId, userId) : null;
   // THE COMPUTER'S DISCARD, SHOWN ON TIME (lib/dealAnimation.ts): at a
@@ -3605,7 +3610,9 @@ export function TableView({ spectate }: { spectate?: SpectateProps } = {}) {
     animationOn: cardAnimationsOn,
   });
   if (discardStep.seen !== discardSeen) {
-    const thrown = discardStep.live.filter((id) => id !== viewerId && opponents.some((o) => o.user_id === id));
+    const thrown = discardStep.live.filter(
+      (id) => (spectating && id === viewerId) || (id !== viewerId && opponents.some((o) => o.user_id === id))
+    );
     const position = thrown.length ? squarePositionOf(thrown[0]) : null;
     if (dealHandKey && position) {
       const id = `${dealHandKey}:${thrown.join(",")}`;
@@ -4785,12 +4792,14 @@ export function TableView({ spectate }: { spectate?: SpectateProps } = {}) {
   // my dealt cards are on screen, the overlay flies every hand in from the
   // dealer's deck, clockwise from the dealer's left -- planned from the seat
   // order, so any seat count, then (3 players) the crib's card. Mine stack in
-  // the middle of my hand, then fan out face-up.
+  // the middle of my hand, then fan out face-up. A SPECTATOR's deal: no faces
+  // and no stack seat -- every card, Seat 1's too, lands as a card back on
+  // Seat 1's row of backs; it waits for no hand (a spectator never reads one).
   const squareOverlaysFor = (dealSeats: string[]) => {
     const dealPositionOf = (userId: string) => seatPositionOf(dealSeats, viewerId, userId);
     const dealerPosition = handDealerId ? dealPositionOf(handDealerId) : null;
     const dealOverlay =
-      dealInFlight && dealHandKey && handDealerId && dealerPosition && myHand.length === sizes.dealt ? (
+      dealInFlight && dealHandKey && handDealerId && dealerPosition && (spectating || myHand.length === sizes.dealt) ? (
         <DealAnimation
           key={dealHandKey}
           plan={dealPlan({
@@ -4798,11 +4807,11 @@ export function TableView({ spectate }: { spectate?: SpectateProps } = {}) {
             dealerIndex: dealSeats.indexOf(handDealerId),
             cardsPerSeat: sizes.dealt,
             cribExtras: cribCountDuringDiscard(playerCount, 0),
-            stackSeat: dealSeats.indexOf(viewerId),
+            stackSeat: spectating ? null : dealSeats.indexOf(viewerId),
           })}
           seats={dealSeats.map(dealPositionOf)}
           dealer={dealerPosition}
-          faces={displayedHand}
+          faces={spectating ? [] : displayedHand}
           onStart={() => tableSound.dealStart(dealKey(dealHandKey))}
           onDone={() => {
             tableSound.dealEnd();
@@ -4988,6 +4997,7 @@ export function TableView({ spectate }: { spectate?: SpectateProps } = {}) {
       <>
         <SquareTableShell
           dealing={dealInFlight}
+          watching={spectating}
           overlay={squareOverlaysFor(players)}
           header={
             <SquareTableHeader
@@ -5287,6 +5297,7 @@ export function TableView({ spectate }: { spectate?: SpectateProps } = {}) {
       <>
         <SquareTableShell
           dealing={dealInFlight}
+          watching={spectating}
           overlay={
             <>
               {squareOverlaysFor(dealSeats)}
