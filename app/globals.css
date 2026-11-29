@@ -2438,12 +2438,98 @@ section.felt-panel {
     opacity: 0;
   }
 }
+/* THE TWINKLE (components/Wings.tsx, WingsTwinkle; diamond and prismatic
+   only; the counts, cycles, size and brightness are in lib/twinkle.ts): a
+   layer over the art holding a few four-point glints -- a white core, two
+   thin rays and a coloured glow -- each centred on solid feather. NOT masked
+   to the wings: diamond's feathers are near white, and a white glint clipped
+   to them vanished entirely; only the thin rays may reach past a feather's
+   edge, as a real sparkle does. Only transform and opacity move, and the
+   layer exists only while ambient motion is on. */
+.wings-twinkle {
+  position: absolute;
+  inset: 0;
+  display: block;
+  pointer-events: none;
+}
+/* Diamond: white with a hint of ice blue. Prismatic: each glint its own hue. */
+.wings-twinkle--diamond {
+  --glint-ray: rgb(206 240 255);
+  --glint-glow: rgb(120 200 255);
+}
+/* Set on the glint itself: each Prismatic glint carries its own colours,
+   made from the feather under it as it appears (lib/twinkle.ts,
+   prismGlintColours): a pale tint on a pale feather, a strong colour on a
+   strong one. */
+.wings-twinkle--prism .wings-glint {
+  --glint-ray: var(--twinkle-ray);
+  --glint-glow: var(--twinkle-glow);
+}
+.wings-glint {
+  position: absolute;
+  width: var(--twinkle-size);
+  height: var(--twinkle-size);
+  margin: calc(var(--twinkle-size) / -2) 0 0 calc(var(--twinkle-size) / -2);
+  border-radius: 9999px;
+  background: radial-gradient(circle, #fff 0 10%, var(--glint-ray) 18%, transparent 36%);
+  /* The glow is what reads against diamond's white feathers. */
+  filter: drop-shadow(0 0 2px var(--glint-glow)) drop-shadow(0 0 1px var(--glint-glow));
+  opacity: 0;
+  transform: scale(0.15);
+  animation-name: wings-twinkle;
+  animation-timing-function: ease-out;
+  animation-iteration-count: infinite;
+  will-change: transform, opacity;
+}
+/* The two rays: thin bars, brightest in the middle, fading to nothing. */
+.wings-glint::before,
+.wings-glint::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: max(1px, 9%);
+  border-radius: 9999px;
+  background: linear-gradient(90deg, transparent, var(--glint-ray) 30%, #fff 50%, var(--glint-ray) 70%, transparent);
+  transform: translateY(-50%);
+}
+.wings-glint::after {
+  transform: translateY(-50%) rotate(90deg);
+}
+/* One flash per cycle: pops in by 7%, holds a beat, gone by 26%, then dark
+   for the rest (each glint's own length and start come from lib/twinkle.ts). */
+@keyframes wings-twinkle {
+  0% {
+    opacity: 0;
+    transform: scale(0.15) rotate(0deg);
+  }
+  7% {
+    opacity: 1;
+    transform: scale(1.1) rotate(15deg);
+  }
+  12% {
+    opacity: 1;
+    transform: scale(0.9) rotate(25deg);
+  }
+  26% {
+    opacity: 0;
+    transform: scale(0.2) rotate(45deg);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.15) rotate(45deg);
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .wings-ember--on,
   .wings-fx--on .wings-glow,
   .wings-fx--on .wings-flame,
   .wings-fx--on .wings-spark {
     animation: none;
+  }
+  .wings-twinkle {
+    display: none;
   }
 }
 

@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { useAmbientMotion } from "@/components/table/useAmbientMotion";
+import { TWINKLE_PEAK, twinkleCount, twinkleSizePx, twinkles, type TwinkleKind } from "@/lib/twinkle";
 import {
   FLAMES_URL,
   WINGS_BADGE,
@@ -9,12 +10,13 @@ import {
   badgeSize,
   emberUrl,
   flamesForPointer,
-  hasFlames,
   readWingsOn,
+  wingsEffect,
   wingsBox,
   wingsOverhang,
   wingsUrl,
   writeWingsOn,
+  type WingsEffect,
   type WingsPlacement,
   type WingsTier,
 } from "@/lib/wings";
@@ -56,7 +58,11 @@ export function WingsFrame({
     >
       {mode !== "badge" && (
         <span className="wings-art" aria-hidden="true" style={artBox(size, scale)}>
-          {mode === "mini" ? <MiniArt tier={tier} /> : <FullArt tier={tier} />}
+          {mode === "mini" ? (
+            <MiniArt tier={tier} scale={scale} width={size * scale} />
+          ) : (
+            <FullArt tier={tier} scale={scale} width={size * scale} />
+          )}
         </span>
       )}
       <span className="wings-avatar">{children}</span>
@@ -77,32 +83,94 @@ function artBox(size: number, scale: number): CSSProperties {
 }
 
 // At a table burning wings (black only) just breathe: the ember layer's slow
-// pulse. The creator's ears are the plain picture.
-function MiniArt({ tier }: { tier: WingsTier }) {
+// pulse; diamond and prismatic twinkle (WingsTwinkle). The creator's ears are
+// the plain picture. scale and width: the wings' size, for the twinkle.
+function MiniArt({ tier, scale, width }: { tier: WingsTier; scale: number; width: number }) {
   const motion = useAmbientMotion();
+  const effect = wingsEffect(tier);
   return (
     <>
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src={wingsUrl(tier, "mini")} alt="" className="wings-img" />
-      {hasFlames(tier) && (
+      {effect === "flames" && (
         // eslint-disable-next-line @next/next/no-img-element
         <img src={emberUrl("mini")} alt="" className={`wings-img wings-ember ${motion ? "wings-ember--on" : ""}`} />
+      )}
+      {motion && twinkleKind(effect) && (
+        <WingsTwinkle size="mini" scale={scale} width={width} kind={twinkleKind(effect)!} />
       )}
     </>
   );
 }
 
 // Full size: burning wings get the flames; the others their art over a soft
-// glow -- except the creator's ears, which have no glow (WINGS_HALO null).
-function FullArt({ tier }: { tier: WingsTier }) {
-  if (hasFlames(tier)) return <FlamingWingsFx tier={tier} />;
+// glow -- except the creator's ears, which have no glow (WINGS_HALO null) --
+// and diamond and prismatic their twinkle on top.
+function FullArt({ tier, scale, width }: { tier: WingsTier; scale: number; width: number }) {
+  const motion = useAmbientMotion();
+  const effect = wingsEffect(tier);
+  if (effect === "flames") return <FlamingWingsFx tier={tier} />;
   const halo = WINGS_HALO[tier];
   return (
     <>
       {halo && <span className="wings-halo" style={{ "--wings-halo": halo } as CSSProperties} />}
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src={wingsUrl(tier, "full")} alt="" className="wings-img" />
+      {motion && twinkleKind(effect) && (
+        <WingsTwinkle size="full" scale={scale} width={width} kind={twinkleKind(effect)!} />
+      )}
     </>
+  );
+}
+
+const twinkleKind = (effect: WingsEffect | null): TwinkleKind | null =>
+  effect === "twinkle-diamond" ? "diamond" : effect === "twinkle-prism" ? "prism" : null;
+
+// THE TWINKLE (diamond and prismatic; the numbers are in lib/twinkle.ts):
+// four-point glints, each centred on solid feather (spots picked from the art
+// itself), popping in, peaking and fading on its own cycle. Not masked: a white
+// glint clipped to diamond's near-white feathers can't be seen (the CSS says
+// more). CSS only (app/globals.css, .wings-twinkle): transform and opacity, no
+// timers. Drawn only while motion is on, so with it off the wings are exactly
+// the plain art.
+function WingsTwinkle({
+  size,
+  scale,
+  width,
+  kind,
+}: {
+  size: "full" | "mini";
+  scale: number;
+  width: number;
+  kind: TwinkleKind;
+}) {
+  return (
+    <span
+      className={`wings-twinkle wings-twinkle--${kind}`}
+      data-wings-effect={`twinkle-${kind}`}
+      style={
+        {
+          "--twinkle-size": `${twinkleSizePx(kind, width)}px`,
+          opacity: TWINKLE_PEAK,
+        } as CSSProperties
+      }
+    >
+      {twinkles(kind, twinkleCount(size, scale)).map((t, i) => (
+        <span
+          key={i}
+          className="wings-glint"
+          style={
+            {
+              left: `${t.x}%`,
+              top: `${t.y}%`,
+              animationDuration: `${t.durS}s`,
+              animationDelay: `${t.delayS}s`,
+              ...(t.glow ? { "--twinkle-glow": t.glow, "--twinkle-ray": t.ray } : {}),
+            } as CSSProperties
+          }
+        />
+      ))}
+    </span>
   );
 }
 
@@ -234,7 +302,9 @@ export function preloadFullWings(tier: WingsTier): Promise<unknown> {
     return image.decode().catch(() => {});
   };
   const ready = Promise.all(
-    hasFlames(tier) ? [load(wingsUrl(tier, "full")), load(emberUrl("full")), readFlames()] : [load(wingsUrl(tier, "full"))]
+    wingsEffect(tier) === "flames"
+      ? [load(wingsUrl(tier, "full")), load(emberUrl("full")), readFlames()]
+      : [load(wingsUrl(tier, "full"))]
   );
   return Promise.race([ready, new Promise((resolve) => setTimeout(resolve, 1500))]);
 }
