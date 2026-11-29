@@ -36,7 +36,9 @@ import {
   claimWingsMoment,
   displayTier,
   flamesForPointer,
-  hasFlames,
+  WINGS_EFFECT,
+  WINGS_FULL_SCALE,
+  wingsEffect,
   idBatches,
   isCreator,
   wingsUrl,
@@ -59,6 +61,21 @@ import {
   writeSeenTier,
   writeWingsOn,
 } from "../lib/wings";
+import {
+  TWINKLE_COUNT,
+  TWINKLE_CYCLE_MAX_S,
+  TWINKLE_CYCLE_MIN_S,
+  TWINKLE_SIZE,
+  TWINKLE_PRISM_GLOW_LIGHTEN,
+  TWINKLE_PRISM_RAY_LIGHTEN,
+  TWINKLE_PRISM_LIGHT_MAX,
+  TWINKLE_PRISM_SAT_BOOST,
+  TWINKLE_SPOTS,
+  prismGlintColours,
+  twinkleCount,
+  twinkleSizePx,
+  twinkles,
+} from "../lib/twinkle";
 import { createTableArgs, fourPlayerModeOffered, newTableFields, startTableOptions } from "../lib/newTable";
 import {
   GENERIC_ERROR_TEXT,
@@ -6001,6 +6018,155 @@ check("wings chooser: the save -- one upsert, nickname as before, wings beside i
   strictEqual(readFileSync("components/brand/HomeView.tsx", "utf8").includes("displayTier"), false);
   strictEqual(readFileSync("components/table/TableView.tsx", "utf8").includes("won.shown"), true);
 });
+check("wings effects: the ember is unchanged; diamond and prismatic twinkle, gated, CSS only", () => {
+  const fx = readFileSync("components/Wings.tsx", "utf8");
+  // Black's ember at table size, exactly as before, and the flames at full size.
+  strictEqual(fx.includes('<img src={emberUrl("mini")} alt="" className={`wings-img wings-ember ${motion ? "wings-ember--on" : ""}`} />'), true);
+  strictEqual(fx.includes('if (effect === "flames") return <FlamingWingsFx tier={tier} />;'), true);
+  // The twinkle: only with motion on, only for the two twinkle effects.
+  strictEqual(fx.includes('effect === "twinkle-diamond" ? "diamond" : effect === "twinkle-prism" ? "prism" : null'), true);
+  strictEqual((fx.match(/\{motion && twinkleKind\(effect\) && \(/g) ?? []).length, 2);
+  strictEqual(fx.includes('<WingsTwinkle size="mini" scale={scale} width={width} kind={twinkleKind(effect)!} />'), true);
+  strictEqual(fx.includes('<WingsTwinkle size="full" scale={scale} width={width} kind={twinkleKind(effect)!} />'), true);
+  // The badge dot never gets an effect.
+  const frame = fx.slice(fx.indexOf("export function WingsFrame"), fx.indexOf("function artBox"));
+  strictEqual(/Twinkle|glint/.test(frame), false);
+  // The old sweep and drift are gone, from the code and the CSS.
+  const css = readFileSync("app/globals.css", "utf8");
+  for (const old of ["WingsShimmer", "wings-shimmer", "wings-sheen", "wings-prism"]) {
+    strictEqual(fx.includes(old), false, old);
+    strictEqual(css.includes(old), false, old);
+  }
+  // CSS: not masked (a white glint clipped to diamond's white feathers can't
+  // be seen), transform and opacity only, off under reduced motion.
+  strictEqual(/\.wings-twinkle \{[^}]*mask/.test(css), false);
+  const kf = css.match(/@keyframes wings-twinkle \{[\s\S]*?\n\}/)?.[0] ?? "";
+  strictEqual(kf.length > 20, true);
+  strictEqual(/background|left|width|height|top|filter/.test(kf), false, "transform and opacity only");
+  strictEqual(/@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.wings-twinkle \{\s*display: none;/.test(css), true);
+  // The Beer Board keeps black's pulse and has no twinkle.
+  const beer = readFileSync("components/table/BeerBoard.tsx", "utf8");
+  strictEqual(beer.includes('wingsEffect(tier) === "flames" && ('), true);
+  strictEqual(/wings-twinkle|WingsTwinkle|wings-glint/.test(beer), false);
+});
+check("wings twinkle: counts by size, spots on the feathers, never in step", () => {
+  // Counts: 7 at full size, 4 on the 2x wings and up, 2 on the 1.4x wings.
+  strictEqual(twinkleCount("full", WINGS_FULL_SCALE), TWINKLE_COUNT.full);
+  strictEqual(twinkleCount("mini", 2), TWINKLE_COUNT.mini);
+  strictEqual(twinkleCount("mini", 2.2), TWINKLE_COUNT.mini);
+  strictEqual(twinkleCount("mini", 1.4), TWINKLE_COUNT.small);
+  strictEqual(TWINKLE_COUNT.full >= 5 && TWINKLE_COUNT.full <= 7, true);
+  strictEqual(TWINKLE_COUNT.mini >= 3 && TWINKLE_COUNT.mini <= 4, true);
+  strictEqual(TWINKLE_COUNT.small >= 1 && TWINKLE_COUNT.small <= 2, true);
+  // Every placement that draws mini art lands on one of the two mini counts.
+  for (const spot of Object.keys(WINGS_PLACEMENT) as (keyof typeof WINGS_PLACEMENT)[]) {
+    const p = placementFor(spot);
+    if (p.mode === "mini") strictEqual(([TWINKLE_COUNT.mini, TWINKLE_COUNT.small] as number[]).includes(twinkleCount("mini", p.scale)), true, spot);
+  }
+  strictEqual(twinkleCount("mini", placementFor("plate-3").scale), TWINKLE_COUNT.small);
+  strictEqual(twinkleCount("mini", placementFor("plate-2").scale), TWINKLE_COUNT.mini);
+  // The glint's size: held between the floor and the ceiling.
+  for (const kind of ["diamond", "prism"] as const) {
+    const { share, minPx, maxPx } = TWINKLE_SIZE[kind];
+    strictEqual(twinkleSizePx(kind, 39), minPx, kind);
+    strictEqual(twinkleSizePx(kind, 56), Math.max(minPx, Math.round(56 * share)), kind);
+    strictEqual(twinkleSizePx(kind, 315), maxPx, kind);
+    // Smaller than the first pass (0.2 of the width, 12 to 34 px), by 20-25%.
+    strictEqual(share >= 0.2 * 0.75 - 1e-9 && share <= 0.2 * 0.8 + 1e-9, true, `${kind} share`);
+    strictEqual(minPx < 12 && maxPx < 34, true, `${kind} px`);
+    for (const w of [39, 56, 96, 123, 252, 315]) {
+      const before = Math.round(Math.min(34, Math.max(12, w * 0.2)));
+      strictEqual(twinkleSizePx(kind, w) < before, true, `${kind} at ${w}px`);
+    }
+  }
+  for (const kind of ["diamond", "prism"] as const) {
+    const spots = TWINKLE_SPOTS[kind];
+    strictEqual(spots.length >= TWINKLE_COUNT.full, true, kind);
+    const all = twinkles(kind, TWINKLE_COUNT.full);
+    strictEqual(all.length, TWINKLE_COUNT.full);
+    // Every cycle in range; no two the same length or start: never in step.
+    for (const t of all) strictEqual(t.durS >= TWINKLE_CYCLE_MIN_S && t.durS <= TWINKLE_CYCLE_MAX_S && t.delayS <= 0, true, `${kind} ${t.x}`);
+    strictEqual(new Set(all.map((t) => t.durS)).size, all.length, `${kind}: distinct cycles`);
+    strictEqual(new Set(all.map((t) => t.delayS)).size, all.length, `${kind}: distinct starts`);
+    // Outside the avatar at the size each one shows (art units: 1075 x 695,
+    // centre 537.5, 475): the first 2 clear the 1.4x avatar, the first 4 the
+    // 2x one, all of them the full-size one.
+    const dist = (t: { x: number; y: number }) => Math.hypot((t.x / 100) * 1075 - 537.5, (t.y / 100) * 695 - 475);
+    const avatarR = (scale: number) => 1075 / scale / 2;
+    all.slice(0, TWINKLE_COUNT.small).forEach((t) => strictEqual(dist(t) > avatarR(1.4) + 20, true, `${kind} small ${t.x}`));
+    all.slice(0, TWINKLE_COUNT.mini).forEach((t) => strictEqual(dist(t) > avatarR(2) + 20, true, `${kind} mini ${t.x}`));
+    all.forEach((t) => strictEqual(dist(t) > avatarR(WINGS_FULL_SCALE) + 20, true, `${kind} full ${t.x}`));
+    // Spread over both wings at every size.
+    for (const n of [TWINKLE_COUNT.small, TWINKLE_COUNT.mini, TWINKLE_COUNT.full]) {
+      const some = twinkles(kind, n);
+      strictEqual(some.some((t) => t.x < 50) && some.some((t) => t.x > 50), true, `${kind} ${n}: both wings`);
+    }
+  }
+  // Prismatic: each glint carries the colour of the feather under it AS IT
+  // APPEARS -- hue, saturation, lightness of the patch's average colour, and
+  // the patch's own saturation range -- as measured once from
+  // full-prismatic.webp, at the spot's position.
+  deepStrictEqual(
+    TWINKLE_SPOTS.prism.map((s) => [s.x, s.y, s.hue, s.sat, s.light, s.satMax]),
+    [
+      [88.0, 49.0, 173, 42, 54, 100],
+      [14.0, 43.0, 217, 43, 54, 100],
+      [19.5, 66.0, 74, 53, 44, 85],
+      [81.1, 71.8, 60, 58, 71, 100],
+      [76.5, 49.9, 212, 49, 62, 100],
+      [22.0, 55.0, 165, 34, 50, 95],
+      [86.5, 41.5, 226, 50, 71, 100],
+    ]
+  );
+  // The glow and rays come from that colour, pushed no further than the
+  // allowed boost: saturation at most x1.15 (and never past the patch's own
+  // range), lightness up by 10 (glow) and 15 (rays), never past 97. No glint
+  // is drawn at full saturation any more.
+  strictEqual(TWINKLE_PRISM_SAT_BOOST, 1.15);
+  strictEqual(TWINKLE_PRISM_GLOW_LIGHTEN, 10);
+  strictEqual(TWINKLE_PRISM_RAY_LIGHTEN, 15);
+  for (const spot of TWINKLE_SPOTS.prism) {
+    const c = prismGlintColours(spot);
+    const label = `${spot.x},${spot.y}`;
+    strictEqual(c.sat >= spot.sat! && c.sat <= Math.round(spot.sat! * TWINKLE_PRISM_SAT_BOOST) && c.sat <= spot.satMax!, true, `${label} sat`);
+    strictEqual(c.sat < 100, true, `${label} not vivid`);
+    strictEqual(c.glowLight, Math.min(spot.light! + TWINKLE_PRISM_GLOW_LIGHTEN, TWINKLE_PRISM_LIGHT_MAX), `${label} glow light`);
+    strictEqual(c.rayLight, Math.min(spot.light! + TWINKLE_PRISM_RAY_LIGHTEN, TWINKLE_PRISM_LIGHT_MAX), `${label} ray light`);
+    strictEqual(c.glow, `hsl(${spot.hue} ${c.sat}% ${c.glowLight}%)`, label);
+    strictEqual(c.ray, `hsl(${spot.hue} ${c.sat}% ${c.rayLight}%)`, label);
+  }
+  // As drawn: each Prismatic glint its own colours; Diamond's carry none
+  // (its colour stays in the CSS).
+  deepStrictEqual(
+    twinkles("prism", TWINKLE_COUNT.full).map((t) => t.glow),
+    TWINKLE_SPOTS.prism.map((s) => prismGlintColours(s).glow)
+  );
+  strictEqual(twinkles("diamond", TWINKLE_COUNT.full).every((t) => t.glow === undefined && t.ray === undefined), true);
+  // Prismatic keeps its timings; Diamond is exactly as before (spots, hue,
+  // timings).
+  deepStrictEqual(
+    TWINKLE_SPOTS.prism.map((s) => [s.cycle, s.start]),
+    [[0.4, 0.05], [0.85, 0.6], [0.2, 0.35], [0.65, 0.85], [0.9, 0.25], [0.1, 0.7], [0.55, 0.15]]
+  );
+  deepStrictEqual(
+    TWINKLE_SPOTS.diamond.map((s) => [s.x, s.y, s.cycle, s.start, s.hue]),
+    [
+      [9.3, 37.4, 0.35, 0.1, 0],
+      [96.4, 36.5, 0.8, 0.55, 0],
+      [79.1, 76.3, 0.15, 0.3, 0],
+      [20.5, 73.7, 0.6, 0.8, 0],
+      [26.6, 46.9, 0.95, 0.45, 0],
+      [75.2, 44.3, 0.05, 0.7, 0],
+      [10.4, 59.0, 0.5, 0.2, 0],
+    ]
+  );
+  // Diamond's colour is untouched: white with an ice-blue glow.
+  const twinkleCss = readFileSync("app/globals.css", "utf8");
+  strictEqual(/\.wings-twinkle--diamond \{\s*--glint-ray: rgb\(206 240 255\);\s*--glint-glow: rgb\(120 200 255\);\s*\}/.test(twinkleCss), true);
+  strictEqual(/\.wings-twinkle--prism \.wings-glint \{\s*--glint-ray: var\(--twinkle-ray\);\s*--glint-glow: var\(--twinkle-glow\);\s*\}/.test(twinkleCss), true);
+  strictEqual(twinkleCss.includes("twinkle-hue"), false, "no fixed-brightness hue rule any more");
+  strictEqual(readFileSync("components/Wings.tsx", "utf8").includes('...(t.glow ? { "--twinkle-glow": t.glow, "--twinkle-ray": t.ray } : {}),'), true);
+});
 check("wings: the creator -- a count never earns it, and the milestone rules don't change", () => {
   for (let n = 0; n <= 250; n++) strictEqual(tierForCount(n) === ("creator" as unknown), false);
   deepStrictEqual(
@@ -6178,10 +6344,18 @@ check("wings: the creator -- the ears art, no flames or glow, an emerald dot", (
   strictEqual(statSync("docs/art/sources/full-emerald-original.webp").size, 69964);
   strictEqual(statSync("docs/art/sources/mini-emerald-original.webp").size, 7188);
   strictEqual(WINGS_BADGE.creator, "#2ee07a");
-  // Flames are the black tier's only: not the ears, not emerald, not any new tier.
-  strictEqual(hasFlames("creator"), false);
-  strictEqual(hasFlames("black"), true);
-  for (const t of WINGS_TIERS) strictEqual(hasFlames(t.tier), t.tier === "black", t.tier);
+  // Effects: flames are the black tier's only, the diamond twinkle diamond's,
+  // the prism twinkle prismatic's; every other tier and the ears have none.
+  strictEqual(wingsEffect("creator"), null);
+  strictEqual(wingsEffect("black"), "flames");
+  strictEqual(wingsEffect("diamond"), "twinkle-diamond");
+  strictEqual(wingsEffect("prismatic"), "twinkle-prism");
+  for (const t of ALL_WINGS_TIERS) {
+    const want = t === "black" ? "flames" : t === "diamond" ? "twinkle-diamond" : t === "prismatic" ? "twinkle-prism" : null;
+    strictEqual(wingsEffect(t), want, t);
+    strictEqual(WINGS_EFFECT[t], want, t);
+  }
+  deepStrictEqual(Object.keys(WINGS_EFFECT).sort(), [...ALL_WINGS_TIERS].sort());
   // No glow behind the ears; every earned tier has its own, all different.
   strictEqual(WINGS_HALO.creator, null);
   strictEqual(WINGS_HALO.black, "rgb(255 90 20 / 0.38)");

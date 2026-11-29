@@ -136,9 +136,33 @@ export function wingsChoiceToSend(
   return pending !== undefined ? pending : saved;
 }
 
-// Tiers drawn burning: the black tier's flames, embers and glow. Black only:
-// the creator's ears don't burn.
-export const hasFlames = (tier: WingsTier) => tier === "black";
+// EACH TIER'S EFFECT, drawn over its art (components/Wings.tsx), only while
+// ambient motion is on (useAmbientMotion: the animations setting and no
+// reduced motion); with it off, the plain wings. null: the plain wings always.
+//   flames  black only: the ember pulse at table size, the flames at full
+//           size (unchanged since the four-tier ladder).
+//   twinkle-diamond  diamond: tiny bright white and ice-blue glints flashing
+//                    at fixed spots on the feathers, like a cut stone catching
+//                    light (lib/twinkle.ts).
+//   twinkle-prism    prismatic: the same glints, each its own rainbow hue.
+// The creator's ears have none.
+export type WingsEffect = "flames" | "twinkle-diamond" | "twinkle-prism";
+
+export const WINGS_EFFECT: Record<WingsTier, WingsEffect | null> = {
+  white: null,
+  bronze: null,
+  silver: null,
+  gold: null,
+  emerald: null,
+  sapphire: null,
+  ruby: null,
+  diamond: "twinkle-diamond",
+  prismatic: "twinkle-prism",
+  black: "flames",
+  creator: null,
+};
+
+export const wingsEffect = (tier: WingsTier): WingsEffect | null => WINGS_EFFECT[tier];
 
 // The next tier up, or null at the top.
 export function nextTier(count: number) {
