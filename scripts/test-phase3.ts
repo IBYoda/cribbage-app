@@ -2177,16 +2177,16 @@ check("Spectator chat: Kick (the old Remove) is the host's only -- the list's ro
   deepStrictEqual(heartbeatStep("removed"), { kind: "home", text: REMOVED_TEXT });
   strictEqual(REMOVED_TEXT, "The host removed you from this table.");
 });
-check("Spectator chat: a spectator hears the table from Seat 1, no deal sound, nothing twice", () => {
+check("Spectator chat: a spectator hears the table from Seat 1, the deal sound with the deal, nothing twice", () => {
   // Whose win or loss: a player's own seat; a spectator's Seat 1.
   strictEqual(soundSeatId({ spectating: false, viewerId: "me", myId: "me" }), "me");
   strictEqual(soundSeatId({ spectating: true, viewerId: "seat1", myId: null }), "seat1");
   strictEqual(soundSeatId({ spectating: true, viewerId: NOBODY_SEATED, myId: null }), null);
   strictEqual(gameOutcome({ players: ["seat1", "b"], winnerId: "seat1", myId: soundSeatId({ spectating: true, viewerId: "seat1", myId: null }), teams: false }), "win");
   strictEqual(gameOutcome({ players: ["seat1", "b"], winnerId: "b", myId: soundSeatId({ spectating: true, viewerId: "seat1", myId: null }), teams: false }), "loss");
-  // The deal (realtime stopgap, option B): no deal sound for a spectator --
-  // only the deal animation plays it, and a spectator has none. Gone from
-  // the rules and the view; the player's animation still starts it.
+  // The deal (realtime stopgap, option B): only the deal animation plays it.
+  // A spectator has the animation now (spectator card animations), so they
+  // hear it through that same path -- no spectator-only deal sound.
   strictEqual(readFileSync("lib/spectators.ts", "utf8").includes("spectatorDealSound"), false);
   const dealView = readFileSync("components/table/TableView.tsx", "utf8");
   strictEqual(dealView.includes("spectatorDealSound"), false);
@@ -2194,12 +2194,13 @@ check("Spectator chat: a spectator hears the table from Seat 1, no deal sound, n
   strictEqual(dealView.includes("onStart={() => tableSound.dealStart(dealKey(dealHandKey))}"), true);
   strictEqual((dealView.match(/tableSound\.dealStart\(/g) ?? []).length, 1, "only the deal animation starts the deal sound");
   // The discard tick is unchanged: another player's discard plays from the
-  // games row with the toss's landing delay (0 with no toss, as a spectator).
+  // games row with the toss's landing delay (a spectator's too, now).
   strictEqual(dealView.includes("tableSound.setTossLanding(cardAnimationsOn && !dealInFlight ? TOSS_CARD_MS : 0);"), true);
   // The watch page no longer claims spectators hear nothing.
   const watchPage = readFileSync("app/watch/[code]/page.tsx", "utf8");
   strictEqual(watchPage.includes("get_spectator_reveals, no sounds."), false);
-  strictEqual(watchPage.includes("but no deal sound"), true);
+  strictEqual(watchPage.includes("but no deal sound"), false);
+  strictEqual(watchPage.includes("and the deal sound with the deal animation"), true);
   // No silent mode any more: the hook plays for everyone; keys still play once.
   const hook = readFileSync("components/table/useTableSounds.ts", "utf8");
   strictEqual(hook.includes("silent"), false);
@@ -2276,6 +2277,50 @@ check("Watching: the counting views never offer a spectator a count, and never s
 function codeOnly(src: string): string {
   return src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\{\/\*[\s\S]*?\*\/\}/g, "").replace(/(^|[^:])\/\/[^\n]*/g, "$1");
 }
+check("Spectator card animations: the deal, the tosses and the starter, never a card value", () => {
+  const view = readFileSync("components/table/TableView.tsx", "utf8");
+  // The deal and the tosses are on for a spectator (square table only, as for
+  // a player); the hand-key guards are the same calls as before.
+  strictEqual(view.includes("const dealInFlight =\n    squareDealTable &&"), true);
+  strictEqual(view.includes("const cardAnimationsOn = squareDealTable && dealAnimationOn && !reducedMotion;"), true);
+  strictEqual(view.includes("animationOn: dealAnimationOn && !reducedMotion,"), true);
+  strictEqual(view.includes("animationOn: cardAnimationsOn,"), true);
+  // The starter's slide rides on cardAnimationsOn, with no spectator guard.
+  strictEqual(view.includes("const starterSlides = cardAnimationsOn && !!dealHandKey && starterLiveKey === dealHandKey;"), true);
+  // A spectator's deal: no faces, no stack seat, and it waits for no hand.
+  strictEqual(view.includes("(spectating || myHand.length === sizes.dealt) ? ("), true);
+  strictEqual(view.includes("stackSeat: spectating ? null : dealSeats.indexOf(viewerId),"), true);
+  strictEqual(view.includes("faces={spectating ? [] : displayedHand}"), true);
+  strictEqual((view.match(/faces=\{/g) ?? []).length, 1, "the deal overlay is the only faces= in the view");
+  // Seat 1's toss for a spectator: thrown with the others, no faces.
+  strictEqual(
+    view.includes("(id) => (spectating && id === viewerId) || (id !== viewerId && opponents.some((o) => o.user_id === id))"),
+    true
+  );
+  strictEqual(
+    view.includes("const seats = thrown.map((userId) => ({ key: userId, position: squarePositionOf(userId) ?? position, cards: sizes.discard }));"),
+    true
+  );
+  // The only toss with faces is my own tap's, which a spectator can never make.
+  strictEqual((view.match(/faces: \[/g) ?? []).length, 1);
+  strictEqual(view.includes("faces: [...selectedCards],"), true);
+  strictEqual(view.includes("if (!cardAnimationsOn || !dealHandKey || !canDiscard) return;"), true);
+  strictEqual(view.includes("const canDiscard =\n    !spectating && // an action flag"), true);
+  // The crib pile still leaves out the cards in flight, for everyone.
+  strictEqual(view.includes("tossing: tossingIds,"), true);
+  // A spectator's deal plan: no stack, no fan, nothing face-up.
+  const plan = dealPlan({ seatCount: 3, dealerIndex: 0, cardsPerSeat: 5, cribExtras: 1, stackSeat: null });
+  strictEqual(plan.deal.some((s) => s.stack), false);
+  deepStrictEqual(plan.fan, []);
+  // The chat stays in sight through the deal for a spectator only.
+  const css = readFileSync("app/globals.css", "utf8");
+  strictEqual(/body:has\(\.sq-dealing:not\(\[data-watching\]\)\) \.chat-stack \{\s*visibility: hidden;/.test(css), true);
+  strictEqual(css.includes("body:has(.sq-dealing) .chat-stack"), false, "no unscoped chat hide");
+  const shell = readFileSync("components/table/SquareTable.tsx", "utf8");
+  strictEqual(shell.includes('data-watching={watching ? "" : undefined}'), true);
+  strictEqual((view.match(/dealing=\{dealInFlight\}\n          watching=\{spectating\}/g) ?? []).length, 2);
+  strictEqual((view.match(/dealing=\{dealInFlight\}/g) ?? []).length, 2);
+});
 check("Watching: every action flag of the shared table view is off when spectating", () => {
   const view = readFileSync("components/table/TableView.tsx", "utf8");
   // The flags and controls, each defined with !spectating (or a spectator branch first).
@@ -2283,8 +2328,6 @@ check("Watching: every action flag of the shared table view is off when spectati
     "const isHost = !spectating && hostId === viewerId;",
     "const isMyTurn = !spectating && isPlaying && activeGame?.current_player === viewerId;",
     "const canDiscard =\n    !spectating && // an action flag",
-    "const dealInFlight =\n    !spectating &&",
-    "const cardAnimationsOn = !spectating &&",
     "const computerTable = !spectating &&",
     "!spectating && finishedGame && finishedGame.winner_id === myUserId",
     "const mugginsWinBar =\n    !spectating && isMuggins",
@@ -8029,8 +8072,9 @@ check("chat: the cards are a layer above every table element, below the deal and
   strictEqual(/\.deal-overlay \{[^}]*z-index: 60;/.test(css), true);
   strictEqual(CHAT_LAYER_Z > 40 && CHAT_LAYER_Z < 60, true); // over the splash, under the deal
   strictEqual(ui.includes("z-[70]"), true); // the composer
-  // The deal still hides the cards (they no longer sit inside .sq-dealing).
-  strictEqual(/body:has\(\.sq-dealing\) \.chat-stack \{\s*visibility: hidden;/.test(css), true);
+  // The deal still hides the cards (they no longer sit inside .sq-dealing)
+  // -- a player's; a spectator's stay in sight (data-watching).
+  strictEqual(/body:has\(\.sq-dealing:not\(\[data-watching\]\)\) \.chat-stack \{\s*visibility: hidden;/.test(css), true);
   // Rounded: cards like the app's panels (12px), pills fully round.
   strictEqual(stack.includes("chat-card pointer-events-auto flex items-start gap-2 rounded-xl"), true);
   strictEqual(stack.includes("rounded-full"), true);

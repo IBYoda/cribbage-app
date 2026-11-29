@@ -36,6 +36,7 @@ export function SquareTableShell({
   surface = "green-felt",
   back = "classic",
   dealing = false,
+  watching = false,
   overlay,
 }: {
   header: ReactNode;
@@ -54,11 +55,15 @@ export function SquareTableShell({
   // THE DEALING ANIMATION: a deal is on -- the hand-card slots are hidden
   // (.sq-dealing) and `overlay` (DealAnimation) flies the cards in.
   dealing?: boolean;
+  // A spectator's screen (data-watching): the chat stays in sight through the
+  // deal -- the players' hide (body:has(.sq-dealing) .chat-stack) skips it.
+  watching?: boolean;
   overlay?: ReactNode;
 }) {
   return (
     <main
       className={`table-shell table-shell--square mx-auto w-full max-w-4xl ${dealing ? "sq-dealing" : ""}`}
+      data-watching={watching ? "" : undefined}
       data-surface={surface}
       data-scheme={surfaceIsDark(surface) ? "dark" : undefined}
       data-back={back}
