@@ -21,8 +21,19 @@ import {
 } from "@/lib/avatarImage";
 import { convertToAvatarJpeg } from "@/lib/avatarConvert";
 import { WingsFrame } from "@/components/Wings";
-import { getGodWins } from "@/lib/godWins";
-import { displayTier, initSeenTier, isCreator, placementFor, progress, wingsSplashSub } from "@/lib/wings";
+import { WingsChooser } from "@/components/WingsChooser";
+import { getGodWins, setMyWingsChoice } from "@/lib/godWins";
+import {
+  initSeenTier,
+  isCreator,
+  placementFor,
+  progress,
+  showWingsChooser,
+  shownTier,
+  wingsChoiceToSend,
+  wingsSplashSub,
+  type WingsChoice,
+} from "@/lib/wings";
 
 // Save Profile's line when the save threw (no connection, say).
 const PROFILE_SAVE_FAILED = "Couldn't save your profile. Check your connection and try again.";
@@ -47,6 +58,12 @@ export default function ProfilePage() {
   const [message, setMessage] = useState<string | null>(null);
   // Times this player has beaten God; null until read, or if it can't be.
   const [godWins, setGodWins] = useState<number | null>(null);
+  // THE WINGS CHOOSER ("Wings Earned"): the stored choice (undefined until
+  // read, and if it can't be) and the tile tapped on this visit (undefined:
+  // none). A tap previews on the avatar; only Save Profile saves it, and
+  // leaving the page drops it.
+  const [savedChoice, setSavedChoice] = useState<WingsChoice | null | undefined>(undefined);
+  const [pendingChoice, setPendingChoice] = useState<WingsChoice | null | undefined>(undefined);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
@@ -82,6 +99,7 @@ export default function ProfilePage() {
       if (!mine) return;
       initSeenTier(userId, mine.count);
       setGodWins(mine.count);
+      if (mine.choiceKnown) setSavedChoice(mine.choice);
     });
   }, [session]);
 
@@ -181,12 +199,15 @@ export default function ProfilePage() {
     setStatus("saving");
     setMessage(null);
 
-    // The NICKNAME only: the picture saves itself when picked
-    // (handleFileChange), so the row is never written with a stale picture.
-    // A thrown error (no connection) shows a message; the button never stays
-    // on "Saving...".
+    // The NICKNAME and the WINGS CHOICE, in one upsert: the picture saves
+    // itself when picked (handleFileChange), so the row is never written with
+    // a stale picture. A refused save keeps the tapped tile on screen and
+    // saves neither. A choice never read and never tapped is left out
+    // (wingsChoiceToSend). A thrown error (no connection) shows a message;
+    // the button never stays on "Saving...".
+    const wingsChoice = wingsChoiceToSend(pendingChoice, savedChoice);
     try {
-      const saved = await saveNickname(session.user.id, nickname, savedNickname);
+      const saved = await saveNickname(session.user.id, nickname, savedNickname, wingsChoice);
       if (!saved.ok) {
         setStatus("error");
         setMessage(saved.message);
@@ -194,6 +215,12 @@ export default function ProfilePage() {
       }
       setNickname(saved.nickname);
       setSavedNickname(saved.nickname);
+      if (wingsChoice !== undefined) {
+        setSavedChoice(wingsChoice);
+        // My own plates and Home show it at once (the session's cache).
+        setMyWingsChoice(session.user.id, wingsChoice);
+      }
+      setPendingChoice(undefined);
       setStatus("success");
       setMessage("Profile saved.");
     } catch {
@@ -226,7 +253,10 @@ export default function ProfilePage() {
   const standing = godWins === null ? null : progress(godWins);
   // The creator's wings need no read; the line then says so, with any God wins.
   const creator = session ? isCreator(session.user.id) : false;
-  const tier = displayTier(session?.user.id, standing?.tier);
+  // The avatar previews the tile on screen: the pending pick, else the saved
+  // choice (clamped to what was earned, as everywhere).
+  const choiceOnScreen = pendingChoice !== undefined ? pendingChoice : (savedChoice ?? null);
+  const tier = shownTier(session?.user.id, standing?.tier, choiceOnScreen);
   const standingText = creator
     ? godWins
       ? `Creator · ${wingsSplashSub(godWins)}`
@@ -243,6 +273,9 @@ export default function ProfilePage() {
       title="Your Profile"
       after={
         <>
+          {(creator || godWins !== null) && showWingsChooser(godWins, creator) && (
+            <WingsChooser count={godWins ?? 0} creator={creator} choice={choiceOnScreen} onPick={setPendingChoice} />
+          )}
           <ProfileStats userId={session.user.id} />
           <BlockedPlayers />
         </>

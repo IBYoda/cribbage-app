@@ -58,6 +58,84 @@ export function displayTier(userId: string | null | undefined, earned: GodWinsTi
   return isCreator(userId) ? "creator" : (earned ?? null);
 }
 
+// THE WINGS CHOOSER (Profile, "Wings Earned"; docs/sql/wings-choice-part1.sql):
+// profiles.wings_choice is null (Automatic: what displayTier gives -- the
+// highest tier earned, or the creator's ears), "none" (No wings: no art and no
+// badge dot), or a tier id. No "creator" value is ever stored.
+export type WingsChoice = GodWinsTier | "none";
+
+// A stored value as the app trusts it: a known choice, else Automatic.
+export function parseWingsChoice(value: unknown): WingsChoice | null {
+  if (value === "none") return "none";
+  return WINGS_TIERS.some((t) => t.tier === value) ? (value as GodWinsTier) : null;
+}
+
+// WHAT A PLAYER'S WINGS SHOW, everywhere: the choice, CLAMPED to what was
+// earned. The stored value is never trusted (the server doesn't check it): a
+// tier above the earned one is Automatic again. Hidden and computer accounts
+// earn nothing (get_god_wins leaves them out), so a tier never shows for them.
+// THE CREATOR is never clamped: every tier is his to pick, whatever his count
+// (Walt, 2026-11-28); his Automatic is still the ears.
+// Splashes and the Profile's progress line stay on the earned tier, not this.
+export function shownTier(
+  userId: string | null | undefined,
+  earned: GodWinsTier | null | undefined,
+  choice: WingsChoice | null | undefined
+): WingsTier | null {
+  if (choice === "none") return null;
+  if (choice && (isCreator(userId) || (earned && tierRank(choice) <= tierRank(earned)))) return choice;
+  return displayTier(userId, earned);
+}
+
+// THE CHOOSER'S TILES, in order: Automatic, No wings, then one per EARNED tier
+// (lowest first). Tiers not earned yet are not listed at all -- except for the
+// creator, who gets all ten whatever his count.
+export type WingsTile = { choice: WingsChoice | null; label: string; sub: string | null; tier: GodWinsTier | null };
+
+export function wingsChoiceTiles(count: number, creator: boolean): WingsTile[] {
+  return [
+    { choice: null, label: "Automatic", sub: creator ? "Ears" : "Highest earned", tier: null },
+    { choice: "none", label: "No wings", sub: null, tier: null },
+    ...WINGS_TIERS.filter((t) => creator || count >= t.wins).map((t) => ({
+      choice: t.tier,
+      label: capitalised(t.name),
+      sub: null,
+      tier: t.tier,
+    })),
+  ];
+}
+
+// The "Wings Earned" box shows only once White is earned; always for the creator.
+export const showWingsChooser = (count: number | null | undefined, creator = false) =>
+  creator || (count ?? 0) >= WINGS_TIERS[0].wins;
+
+// The selected tile: the choice as it takes effect (a tier above the earned
+// one is Automatic, as shownTier does; never for the creator).
+export function selectedWingsChoice(count: number, choice: WingsChoice | null | undefined, creator = false): WingsChoice | null {
+  if (!choice || choice === "none" || creator) return choice ?? null;
+  const earned = tierForCount(count);
+  return earned && tierRank(choice) <= tierRank(earned) ? choice : null;
+}
+
+// The line under the tiles: "52 / 60 to Sapphire Wings"; nothing at the top,
+// and nothing for the creator (every tier is already his).
+export function chooserProgressText(count: number, creator = false): string | null {
+  if (creator) return null;
+  const next = nextTier(count);
+  return next ? `${count} / ${next.wins} to ${capitalised(next.name)} Wings` : null;
+}
+
+// What Save Profile sends as wings_choice. pending: the tile tapped on this
+// visit (undefined: none tapped). saved: the stored choice as read (undefined:
+// it couldn't be read). Nothing tapped and nothing read: undefined, so the
+// column is left out of the save and a choice we never saw is never wiped.
+export function wingsChoiceToSend(
+  pending: WingsChoice | null | undefined,
+  saved: WingsChoice | null | undefined
+): WingsChoice | null | undefined {
+  return pending !== undefined ? pending : saved;
+}
+
 // Tiers drawn burning: the black tier's flames, embers and glow. Black only:
 // the creator's ears don't burn.
 export const hasFlames = (tier: WingsTier) => tier === "black";

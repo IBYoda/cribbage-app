@@ -2307,6 +2307,36 @@ section.felt-panel {
 .profile-winged {
   padding-top: 46px;
 }
+/* THE PROFILE'S WINGS CHOOSER (components/WingsChooser.tsx): tiles 3 to a
+   row, each at least 44px to tap; the picked one has a gold outline. */
+.wings-tile {
+  display: flex;
+  min-height: 84px;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 0.5rem 0.25rem;
+  border: 1px solid rgb(226 193 125 / 0.35);
+  border-radius: 12px;
+  background: rgb(0 0 0 / 0.22);
+  text-align: center;
+}
+.wings-tile--on {
+  border-color: var(--brass);
+  box-shadow: 0 0 0 2px var(--brass);
+}
+.wings-tile:focus-visible {
+  outline: 3px solid var(--cream);
+  outline-offset: 2px;
+}
+.wings-tile__art {
+  display: block;
+  width: 64px;
+  height: auto;
+  max-width: 100%;
+}
 .wings-img {
   position: absolute;
   inset: 0;

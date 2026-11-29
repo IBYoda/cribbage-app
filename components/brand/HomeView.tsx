@@ -18,8 +18,8 @@ import { NicknameStep } from "@/components/brand/NicknameStep";
 import { needsNickname } from "@/lib/nickname";
 import { preloadFullWings, useWingsOn } from "@/components/Wings";
 import { Splash, useSplash } from "@/components/table/Splash";
-import { getGodWins } from "@/lib/godWins";
-import { claimHomeWingsMoment, displayTier, type GodWinsTier, type WingsTier } from "@/lib/wings";
+import { getGodWins, wingsShownFor, type GodWins } from "@/lib/godWins";
+import { claimHomeWingsMoment, type WingsTier } from "@/lib/wings";
 
 // How often Open Tables re-reads while the tab is visible (was 15 s; 45 s
 // to cut request volume -- the Refresh button reads at once).
@@ -93,14 +93,16 @@ export function HomeView({ session, onLogout }: { session: Session; onLogout: ()
   // My wings for the greeting, and my God-win count. A player's first read
   // anywhere is what sets the milestone's starting point (initSeenTier).
   const wingsOn = useWingsOn();
-  const [myWings, setMyWings] = useState<GodWinsTier | null>(null);
+  // My God wins and wings choice (lib/godWins.ts); the greeting shows what
+  // my choice gives (wingsShownFor).
+  const [myWins, setMyWins] = useState<GodWins | undefined>(undefined);
   const [myCount, setMyCount] = useState<number | null>(null);
   useEffect(() => {
     let cancelled = false;
     getGodWins([userId]).then((found) => {
       const mine = found.get(userId);
       if (cancelled || !mine) return;
-      setMyWings(mine.tier);
+      setMyWins(mine);
       setMyCount(mine.count);
     });
     return () => {
@@ -151,7 +153,7 @@ export function HomeView({ session, onLogout }: { session: Session; onLogout: ()
       <HomeMenu
         name={nickname ?? emailName}
         avatarUrl={avatarUrl}
-        wings={wingsOn ? displayTier(userId, myWings) : null}
+        wings={wingsOn ? wingsShownFor(userId, myWins) : null}
         isAdmin={isAdmin}
         openTables={openTables}
         onLogout={onLogout}
@@ -204,7 +206,7 @@ function useOpenTables(userId: string): OpenTablesState {
         setHostWings(
           Object.fromEntries(
             [...(nextJoinable ?? []), ...(nextWatchable ?? [])].flatMap((t) =>
-              t.hostId ? [[t.hostId, displayTier(t.hostId, wins.get(t.hostId)?.tier)]] : []
+              t.hostId ? [[t.hostId, wingsShownFor(t.hostId, wins.get(t.hostId))]] : []
             )
           )
         );

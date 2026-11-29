@@ -1,11 +1,12 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { AVATAR_DIAMETERS, Avatar } from "@/components/Avatar";
 import { useWingsOn } from "@/components/Wings";
 import { rankWithTies } from "@/lib/follows";
 import { formatWinPercent, winPercent } from "@/lib/soloStats";
-import { displayTier, placementFor, tierForCount, wingsOverhang } from "@/lib/wings";
+import { getWingsChoices } from "@/lib/godWins";
+import { isCreator, placementFor, shownTier, tierForCount, wingsOverhang, type WingsChoice, type WingsTier } from "@/lib/wings";
 
 // THE LEADERBOARD's content (app/leaderboard): plain props, so the page
 // reads the data and a dev preview can draw the same thing with made-up
@@ -93,11 +94,20 @@ export function LeaderboardPanel({
   const limit = shownLimit ?? Infinity;
   const wingsOn = useWingsOn();
   const leaderboardWings = placementFor("leaderboard");
+  // WINGS: the count is the row's beat_god (no read of its own); the choice
+  // is read for the shown rows that could show wings (useWingsChoices).
+  // Until it arrives, or if it can't be read, a row shows Automatic.
+  const choices = useWingsChoices(
+    rankWithTies(rows)
+      .slice(0, limit)
+      .flatMap(({ row }) => (tierForCount(row.beat_god) || isCreator(row.user_id) ? [row.user_id] : []))
+  );
+  const tierFor = (row: LeaderboardRow) => shownTier(row.user_id, tierForCount(row.beat_god), choices.get(row.user_id));
   const anyWinged =
     wingsOn &&
     rankWithTies(rows)
       .slice(0, limit)
-      .some(({ row }) => displayTier(row.user_id, tierForCount(row.beat_god)) !== null);
+      .some(({ row }) => tierFor(row) !== null);
   const reserve =
     wingsLayout === "reserve" && anyWinged ? wingsOverhang(AVATAR_DIAMETERS.md, leaderboardWings.scale) : 0;
 
@@ -156,7 +166,7 @@ export function LeaderboardPanel({
                   rank={rank}
                   isMe={row.user_id === meId}
                   god={god}
-                  wingsOn={wingsOn}
+                  tier={wingsOn ? tierFor(row) : null}
                   reserve={reserve}
                   computerBoard={!!board}
                   star={star && row.user_id !== meId ? star(row) : undefined}
@@ -178,7 +188,7 @@ function LeaderboardCard({
   rank,
   isMe,
   god,
-  wingsOn,
+  tier,
   reserve,
   computerBoard,
   star,
@@ -187,7 +197,8 @@ function LeaderboardCard({
   rank: number;
   isMe: boolean;
   god: GodAvatar;
-  wingsOn: boolean;
+  // The wings this row shows (none with "Show wings" off).
+  tier: WingsTier | null;
   // Room kept beside an avatar with no wings, so every row's avatar lines up.
   reserve: number;
   // On a computer board: the win % beside the record, and no Beat God chip
@@ -197,8 +208,6 @@ function LeaderboardCard({
   // card (.follow-star), with 28px kept free at the end of the name line.
   star?: ReactNode;
 }) {
-  // The row already has the count: no read of its own.
-  const tier = wingsOn ? displayTier(row.user_id, tierForCount(row.beat_god)) : null;
   const chips = [
     { label: "Skunks", value: row.skunks },
     { label: "Double Skunks", value: row.double_skunks },
@@ -268,4 +277,22 @@ function LeaderboardCard({
       {star}
     </li>
   );
+}
+
+// THE SHOWN ROWS' WINGS CHOICES (lib/godWins.ts, cached for the session):
+// a failed read is simply no entry, so Automatic.
+function useWingsChoices(ids: string[]): Map<string, WingsChoice | null> {
+  const key = [...new Set(ids)].sort().join(",");
+  const [found, setFound] = useState<{ key: string; choices: Map<string, WingsChoice | null> }>({ key: "", choices: new Map() });
+  useEffect(() => {
+    if (!key) return;
+    let cancelled = false;
+    getWingsChoices(key.split(",")).then((choices) => {
+      if (!cancelled) setFound({ key, choices });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [key]);
+  return found.choices;
 }
