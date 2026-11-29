@@ -60,6 +60,18 @@ export function nicknameToSave(
   return { ok: true, nickname };
 }
 
+// THE ROW SAVE PROFILE UPSERTS: id and nickname, plus wings_choice when there
+// is one to send (wingsChoiceToSend, lib/wings.ts; undefined leaves the column
+// out, so the Pick-a-nickname step and an unread choice never touch it). One
+// upsert, so a refused nickname saves no wings either.
+export function profileSaveRow(
+  userId: string,
+  nickname: string,
+  wingsChoice?: string | null
+): { id: string; nickname: string; wings_choice?: string | null } {
+  return wingsChoice === undefined ? { id: userId, nickname } : { id: userId, nickname, wings_choice: wingsChoice };
+}
+
 // What's wrong with a typed nickname before it's sent, or null.
 export function nicknameProblem(raw: string, saved?: string | null): string | null {
   const result = nicknameToSave(raw, saved);

@@ -25,6 +25,13 @@ import {
   ALL_WINGS_TIERS,
   CREATOR_USER_IDS,
   badgeSize,
+  chooserProgressText,
+  parseWingsChoice,
+  selectedWingsChoice,
+  showWingsChooser,
+  shownTier,
+  wingsChoiceTiles,
+  wingsChoiceToSend,
   claimHomeWingsMoment,
   claimWingsMoment,
   displayTier,
@@ -200,6 +207,7 @@ import {
   nicknameStepHref,
   nicknameToSave,
   normalizeNickname,
+  profileSaveRow,
   safeReturnPath,
 } from "../lib/nickname";
 import {
@@ -4229,7 +4237,7 @@ check("nickname rules: refusals show the server's words, 23505 is taken, anythin
   // returns it (details included); a throw is the generic line.
   const save = readFileSync("lib/profileNickname.ts", "utf8");
   strictEqual(save.includes("const checked = nicknameToSave(raw, saved);"), true);
-  strictEqual(save.includes("upsert({ id: userId, nickname })"), true);
+  strictEqual(save.includes("upsert(profileSaveRow(userId, nickname, wingsChoice))"), true);
   strictEqual(save.includes("if (error) return { ok: false, message: nicknameSaveErrorMessage(error) };"), true);
   strictEqual(/catch \{\s*return \{ ok: false, message: NICKNAME_SAVE_FAILED \};/.test(save), true);
   // The Profile page passes the saved nickname to both.
@@ -5820,6 +5828,179 @@ check("wings: the creator -- everyone else is exactly as before", () => {
   strictEqual(isCreator(undefined), false);
   strictEqual(displayTier(null, "white"), "white");
 });
+// THE WINGS CHOOSER (Profile "Wings Earned", profiles.wings_choice).
+check("wings chooser: shownTier -- Automatic, No wings, each tier, the clamp", () => {
+  const id = "11111111-2222-3333-4444-555555555555";
+  // Automatic (null or undefined): the earned tier.
+  for (let n = 0; n <= 120; n++) {
+    strictEqual(shownTier(id, tierForCount(n), null), tierForCount(n), String(n));
+    strictEqual(shownTier(id, tierForCount(n), undefined), tierForCount(n), String(n));
+  }
+  // No wings: nothing, at any count.
+  for (let n = 0; n <= 120; n++) strictEqual(shownTier(id, tierForCount(n), "none"), null, String(n));
+  // Each tier: shown once earned, and every lower tier too.
+  const top = tierForCount(100)!;
+  for (const t of WINGS_TIERS) strictEqual(shownTier(id, top, t.tier), t.tier, t.tier);
+  WINGS_TIERS.forEach((t, i) => {
+    const earned = tierForCount(t.wins)!;
+    for (const lower of WINGS_TIERS.slice(0, i + 1)) strictEqual(shownTier(id, earned, lower.tier), lower.tier, `${lower.tier} at ${t.wins}`);
+    // The clamp: a tier above the earned one is Automatic again.
+    for (const higher of WINGS_TIERS.slice(i + 1)) strictEqual(shownTier(id, earned, higher.tier), earned, `${higher.tier} at ${t.wins}`);
+  });
+  strictEqual(shownTier(id, tierForCount(52), "sapphire"), "emerald");
+  strictEqual(shownTier(id, tierForCount(52), "white"), "white");
+  // Hidden, computer or zero-win accounts earn nothing: no tier ever shows.
+  for (const choice of [null, "none", ...WINGS_TIERS.map((t) => t.tier)] as const) {
+    strictEqual(shownTier(id, null, choice), null, String(choice));
+    strictEqual(shownTier(id, tierForCount(0), choice), null, String(choice));
+    strictEqual(shownTier(id, tierForCount(9), choice), null, String(choice));
+  }
+});
+check("wings chooser: shownTier -- the creator's ears are Automatic; a pick shows instead", () => {
+  const walt = CREATOR_USER_IDS[0];
+  strictEqual(shownTier(walt, tierForCount(56), null), "creator");
+  strictEqual(shownTier(walt, null, null), "creator");
+  strictEqual(shownTier(walt, tierForCount(56), "emerald"), "emerald");
+  strictEqual(shownTier(walt, tierForCount(56), "white"), "white");
+  strictEqual(shownTier(walt, tierForCount(56), "none"), null);
+  strictEqual(shownTier(walt, null, "none"), null);
+  // Never clamped: every tier shows, with no wins, a few, or any count.
+  for (const earned of [null, undefined, tierForCount(0), tierForCount(5), tierForCount(56), tierForCount(104)]) {
+    for (const t of WINGS_TIERS) strictEqual(shownTier(walt, earned, t.tier), t.tier, `${t.tier} at ${earned}`);
+    strictEqual(shownTier(walt, earned, null), "creator");
+  }
+});
+check("wings chooser: the creator's box -- always there, all ten tiers, no progress line", () => {
+  for (const n of [0, 5, 9, 10, 52, 100, 150]) {
+    strictEqual(showWingsChooser(n, true), true, String(n));
+    strictEqual(chooserProgressText(n, true), null, String(n));
+    deepStrictEqual(
+      wingsChoiceTiles(n, true).map((t) => [t.choice, t.label, t.sub]),
+      [
+        [null, "Automatic", "Ears"],
+        ["none", "No wings", null],
+        ...WINGS_TIERS.map((t) => [t.tier, t.name.charAt(0).toUpperCase() + t.name.slice(1), null]),
+      ],
+      String(n)
+    );
+    // The selected tile is never clamped for him either.
+    for (const t of WINGS_TIERS) strictEqual(selectedWingsChoice(n, t.tier, true), t.tier, `${t.tier} at ${n}`);
+    strictEqual(selectedWingsChoice(n, null, true), null);
+    strictEqual(selectedWingsChoice(n, "none", true), "none");
+  }
+  strictEqual(showWingsChooser(null, true), true);
+  // Everyone else: exactly as before.
+  strictEqual(showWingsChooser(9, false), false);
+  strictEqual(showWingsChooser(9), false);
+  strictEqual(wingsChoiceTiles(9, false).length, 2);
+  strictEqual(chooserProgressText(52, false), "52 / 60 to Sapphire Wings");
+  strictEqual(selectedWingsChoice(52, "black", false), null);
+  const other = "11111111-2222-3333-4444-555555555555";
+  strictEqual(shownTier(other, tierForCount(5), "white"), null);
+  strictEqual(shownTier(other, tierForCount(52), "black"), "emerald");
+  // The dev preview and the Profile pass the creator through.
+  const chooser = readFileSync("components/WingsChooser.tsx", "utf8");
+  strictEqual(chooser.includes("selectedWingsChoice(count, choice, creator)"), true);
+  strictEqual(chooser.includes("chooserProgressText(count, creator)"), true);
+});
+check("wings chooser: a stored value is trusted only when known", () => {
+  strictEqual(parseWingsChoice(null), null);
+  strictEqual(parseWingsChoice(undefined), null);
+  strictEqual(parseWingsChoice("none"), "none");
+  for (const t of WINGS_TIERS) strictEqual(parseWingsChoice(t.tier), t.tier, t.tier);
+  for (const bad of ["creator", "purple", "WHITE", "", " white", 3, {}]) strictEqual(parseWingsChoice(bad), null, String(bad));
+});
+check("wings chooser: the Profile tiles -- Automatic, No wings, then only earned tiers", () => {
+  deepStrictEqual(
+    wingsChoiceTiles(52, false).map((t) => [t.choice, t.label, t.sub, t.tier]),
+    [
+      [null, "Automatic", "Highest earned", null],
+      ["none", "No wings", null, null],
+      ["white", "White", null, "white"],
+      ["bronze", "Bronze", null, "bronze"],
+      ["silver", "Silver", null, "silver"],
+      ["gold", "Gold", null, "gold"],
+      ["emerald", "Emerald", null, "emerald"],
+    ]
+  );
+  strictEqual(wingsChoiceTiles(52, true)[0].sub, "Ears");
+  for (let n = 0; n <= 120; n++) {
+    const tiles = wingsChoiceTiles(n, false);
+    strictEqual(tiles[0].choice, null);
+    strictEqual(tiles[1].choice, "none");
+    deepStrictEqual(
+      tiles.slice(2).map((t) => t.choice),
+      WINGS_TIERS.filter((t) => n >= t.wins).map((t) => t.tier),
+      String(n)
+    );
+  }
+  strictEqual(wingsChoiceTiles(100, false).length, 12);
+  // The box: only from White (10 God wins).
+  strictEqual(showWingsChooser(null), false);
+  strictEqual(showWingsChooser(0), false);
+  strictEqual(showWingsChooser(9), false);
+  strictEqual(showWingsChooser(10), true);
+  strictEqual(showWingsChooser(104), true);
+  // The progress line under the tiles; nothing at the top tier.
+  strictEqual(chooserProgressText(52), "52 / 60 to Sapphire Wings");
+  strictEqual(chooserProgressText(10), "10 / 20 to Bronze Wings");
+  strictEqual(chooserProgressText(99), "99 / 100 to Black Wings");
+  strictEqual(chooserProgressText(100), null);
+  strictEqual(chooserProgressText(150), null);
+  // The top line is unchanged (lower-case, the earned tier).
+  strictEqual(progress(52).text, "52 / 60 to sapphire wings");
+  // The selected tile follows the clamp.
+  strictEqual(selectedWingsChoice(52, null), null);
+  strictEqual(selectedWingsChoice(52, undefined), null);
+  strictEqual(selectedWingsChoice(52, "none"), "none");
+  strictEqual(selectedWingsChoice(52, "gold"), "gold");
+  strictEqual(selectedWingsChoice(52, "black"), null);
+});
+check("wings chooser: the save -- one upsert, nickname as before, wings beside it", () => {
+  // A tile tapped: sent. None tapped: the saved choice re-sent. Never read
+  // and never tapped: left out, so it can't be wiped.
+  strictEqual(wingsChoiceToSend("gold", null), "gold");
+  strictEqual(wingsChoiceToSend(null, "gold"), null);
+  strictEqual(wingsChoiceToSend("none", undefined), "none");
+  strictEqual(wingsChoiceToSend(undefined, "emerald"), "emerald");
+  strictEqual(wingsChoiceToSend(undefined, null), null);
+  strictEqual(wingsChoiceToSend(undefined, undefined), undefined);
+  // The row: the saved nickname sent back exactly (the same-name path, so a
+  // locked player or an old rule-breaking name changes only the wings).
+  const same = nicknameToSave(" D$ ", "D$");
+  strictEqual(same.ok && same.nickname, "D$");
+  deepStrictEqual(profileSaveRow("u1", "D$", "emerald"), { id: "u1", nickname: "D$", wings_choice: "emerald" });
+  deepStrictEqual(profileSaveRow("u1", "Walt", null), { id: "u1", nickname: "Walt", wings_choice: null });
+  deepStrictEqual(profileSaveRow("u1", "Walt", "none"), { id: "u1", nickname: "Walt", wings_choice: "none" });
+  deepStrictEqual(profileSaveRow("u1", "Walt"), { id: "u1", nickname: "Walt" });
+  deepStrictEqual(profileSaveRow("u1", "Walt", undefined), { id: "u1", nickname: "Walt" });
+  // The page: the choice goes into the same save, the cache is updated only
+  // after it worked, and a refused save keeps the pick (returns before).
+  const page = readFileSync("app/profile/page.tsx", "utf8");
+  const submit = page.slice(page.indexOf("async function handleSubmit"), page.indexOf("if (loading) {"));
+  const at = [
+    "const wingsChoice = wingsChoiceToSend(pendingChoice, savedChoice);",
+    "await saveNickname(session.user.id, nickname, savedNickname, wingsChoice);",
+    "if (!saved.ok) {",
+    "setMyWingsChoice(session.user.id, wingsChoice);",
+    "setPendingChoice(undefined);",
+  ].map((t) => submit.indexOf(t));
+  strictEqual(at.every((i, k) => i > 0 && (k === 0 || i > at[k - 1])), true, `in order: ${at}`);
+  // The box sits first under the profile card (after Change Password), and
+  // only from White.
+  strictEqual(
+    /after=\{\s*<>\s*\{\(creator \|\| godWins !== null\) && showWingsChooser\(godWins, creator\) && \(\s*<WingsChooser[^>]*\/>\s*\)\}\s*<ProfileStats/.test(page),
+    true
+  );
+  strictEqual(page.includes("shownTier(session?.user.id, standing?.tier, choiceOnScreen)"), true);
+  // Every reader goes through shownTier; displayTier is left only for "no entry".
+  const godWinsSrc = readFileSync("lib/godWins.ts", "utf8");
+  strictEqual(godWinsSrc.includes("shown: shownTier(id, tier, choice)"), true);
+  strictEqual(godWinsSrc.includes('.select("id, wings_choice")'), true);
+  strictEqual(readFileSync("components/brand/Leaderboard.tsx", "utf8").includes("displayTier"), false);
+  strictEqual(readFileSync("components/brand/HomeView.tsx", "utf8").includes("displayTier"), false);
+  strictEqual(readFileSync("components/table/TableView.tsx", "utf8").includes("won.shown"), true);
+});
 check("wings: the creator -- a count never earns it, and the milestone rules don't change", () => {
   for (let n = 0; n <= 250; n++) strictEqual(tierForCount(n) === ("creator" as unknown), false);
   deepStrictEqual(
@@ -6431,7 +6612,7 @@ check("profile picture: saved when picked, only avatar_url written, one line und
   strictEqual(/nickname/.test(pick.replace(/\/\/[^\n]*/g, "")), false, "the picture never writes the nickname");
   strictEqual(pick.includes('avatarFailed("save_failed")'), true, "anything thrown is a save failure");
   // Save Profile: the nickname only, never the picture, inside try/catch.
-  strictEqual(submit.includes("await saveNickname(session.user.id, nickname, savedNickname);"), true);
+  strictEqual(submit.includes("await saveNickname(session.user.id, nickname, savedNickname, wingsChoice);"), true);
   strictEqual(/avatar_url|\.upload\(|avatarPath/.test(submit), false);
   strictEqual(/try \{[\s\S]*\} catch \{\s*setStatus\("error"\);\s*setMessage\(PROFILE_SAVE_FAILED\);/.test(submit), true);
   // The line sits directly under the photo; the picker is off while it saves.
@@ -6542,7 +6723,7 @@ check("block list: the app reads and writes it only through the three RPCs, neve
   }
   // The Profile page: under the stats, outside the profile form.
   const page = readFileSync("app/profile/page.tsx", "utf8");
-  strictEqual(/after=\{\s*<>\s*<ProfileStats userId=\{session\.user\.id\} \/>\s*<BlockedPlayers \/>\s*<\/>\s*\}/.test(page), true);
+  strictEqual(/<ProfileStats userId=\{session\.user\.id\} \/>\s*<BlockedPlayers \/>\s*<\/>\s*\}/.test(page), true);
   strictEqual(page.indexOf("<BlockedPlayers />") < page.indexOf("<form onSubmit={handleSubmit}"), true);
 });
 check("block list: the SQL keeps every client out of the table and the helper", () => {

@@ -87,7 +87,7 @@ import { ChatAnnouncer, ChatButton, ChatComposer, ChatStack } from "@/components
 import { useTableSounds } from "@/components/table/useTableSounds";
 import { preloadFullWings, useWingsOn } from "@/components/Wings";
 import { getGodWins, type GodWins } from "@/lib/godWins";
-import { claimWingsMoment, displayTier, initSeenTier, type GodWinsTier } from "@/lib/wings";
+import { claimWingsMoment, displayTier, initSeenTier, type WingsTier } from "@/lib/wings";
 import { cutKey, cutKeys, cutOpenKey, dealKey, discardKey, endKey, endSoundEvent, gameOutcome, heardKeys, heardZeroKeys, loserScore, playKey } from "@/lib/sounds";
 import { MugginsWinBar } from "@/components/table/MugginsWinBar";
 import { MugginsPlates } from "@/components/table/MugginsPlates";
@@ -847,12 +847,14 @@ export function TableView({ spectate }: { spectate?: SpectateProps } = {}) {
   // WINGS: each player's tier, read with the roster (lib/godWins.ts) so they
   // arrive with the avatar. wingsOn: this device's "Show wings".
   const wingsOn = useWingsOn();
-  const [wingsById, setWingsById] = useState<Record<string, GodWinsTier | null>>({});
+  // What each player's wings SHOW (GodWins.shown: their choice, clamped to
+  // the tier earned); a player with no entry shows only the creator's ears.
+  const [wingsById, setWingsById] = useState<Record<string, WingsTier | null>>({});
   const applyWings = useCallback((found: Map<string, GodWins>) => {
     setWingsById((current) =>
-      [...found].every(([id, won]) => (current[id] ?? null) === won.tier)
+      [...found].every(([id, won]) => Object.hasOwn(current, id) && current[id] === won.shown)
         ? current
-        : { ...current, ...Object.fromEntries([...found].map(([id, won]) => [id, won.tier])) }
+        : { ...current, ...Object.fromEntries([...found].map(([id, won]) => [id, won.shown])) }
     );
   }, []);
   // THE WINGS MILESTONE: is this won game my moment? Claimed first, so the live
@@ -3363,7 +3365,8 @@ export function TableView({ spectate }: { spectate?: SpectateProps } = {}) {
     ? spectatorViewerId({ gamePlayers: activeGame?.players ?? finishedGame?.players, roster: members })
     : session.user.id;
   const meId = spectating ? NOBODY_SEATED : session.user.id;
-  const tierOf = (userId: string) => (wingsOn ? displayTier(userId, wingsById[userId]) : null);
+  const tierOf = (userId: string) =>
+    wingsOn ? (Object.hasOwn(wingsById, userId) ? wingsById[userId] : displayTier(userId, null)) : null;
   const me = members.find((m) => m.user_id === viewerId);
   // Seating: everyone who isn't you sits across the top. Rendered from an
   // array rather than a single hardcoded opponent so 3- and 4-player tables
